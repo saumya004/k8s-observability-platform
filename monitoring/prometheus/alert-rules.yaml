@@ -1,0 +1,61 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: app-alerts
+  namespace: monitoring
+  labels:
+    release: monitoring
+spec:
+  groups:
+  - name: slo-alerts
+    interval: 30s
+    rules:
+
+    - alert: HighErrorRate
+      expr: |
+        100 * sum(rate(http_requests_total{status_code=~"5.."}[5m])) by (service)
+        /
+        sum(rate(http_requests_total[5m])) by (service)
+        > 5
+      for: 2m
+      labels:
+        severity: warning
+      annotations:
+        summary: "High error rate on {{ $labels.service }}"
+        description: "Error rate is {{ $value | humanize }}% on {{ $labels.service }}"
+
+    - alert: HighLatency
+      expr: |
+        histogram_quantile(0.99,
+          sum(rate(http_request_duration_seconds_bucket[5m])) by (le, service)
+        ) > 1.0
+      for: 2m
+      labels:
+        severity: warning
+      annotations:
+        summary: "High p99 latency on {{ $labels.service }}"
+        description: "p99 latency is {{ $value | humanize }}s"
+
+    - alert: ContainerMemoryPressure
+      expr: |
+        100 *
+          container_memory_working_set_bytes{namespace="app",container!="",container!="POD"}
+        /
+          kube_pod_container_resource_limits{namespace="app",resource="memory",container!=""}
+        > 85
+      for: 5m
+      labels:
+        severity: critical
+      annotations:
+        summary: "Memory pressure on {{ $labels.pod }}/{{ $labels.container }}"
+        description: "Memory is at {{ $value | humanize }}% of limit"
+
+    - alert: PodNotReady
+      expr: |
+        kube_pod_status_ready{namespace="app",condition="true"} == 0
+      for: 1m
+      labels:
+        severity: critical
+      annotations:
+        summary: "Pod {{ $labels.pod }} is not ready"
+        description: "Pod has been not ready for more than 1 minute"
